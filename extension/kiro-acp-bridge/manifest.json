@@ -1,0 +1,10 @@
+{
+    "display_name": "Kiro ACP Bridge",
+    "loading_order": 100,
+    "requires": [],
+    "optional": [],
+    "js": "index.js",
+    "css": "style.css",
+    "author": "trevorbennett",
+    "version": "0.3.0"
+}

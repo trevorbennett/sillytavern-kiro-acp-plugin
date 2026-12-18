@@ -1,0 +1,35 @@
+.kiro_acp_bridge_settings .kab_row {
+    display: flex;
+    gap: 5px;
+    align-items: center;
+    margin: 4px 0;
+}
+
+.kiro_acp_bridge_settings .kab_row input {
+    flex: 1;
+    min-width: 0;
+}
+
+.kab_permission pre {
+    max-height: 30vh;
+    overflow: auto;
+    white-space: pre-wrap;
+    text-align: left;
+}
+
+.kab_permission dl {
+    text-align: left;
+    margin: 0;
+}
+
+.kab_permission dt {
+    font-weight: bold;
+}
+
+.mes .kab_credits {
+    cursor: default;
+    opacity: 0.85;
+    font-size: calc(var(--mainFontSize) * 0.75);
+    line-height: 1.2;
+    text-align: center;
+}

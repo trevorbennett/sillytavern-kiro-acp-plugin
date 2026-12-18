@@ -1,0 +1,6 @@
+# Per-install files the plugin creates. Never commit them.
+token.txt
+api-key.txt
+config.json
+workspace/
+node_modules/

@@ -1,0 +1,9 @@
+{
+    "name": "kiro-acp",
+    "version": "0.1.0",
+    "description": "SillyTavern server plugin that connects to Kiro CLI over the Agent Client Protocol (ACP)",
+    "type": "module",
+    "main": "index.js",
+    "license": "UNLICENSED",
+    "private": true
+}
