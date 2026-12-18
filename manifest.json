@@ -6,5 +6,7 @@
     "js": "index.js",
     "css": "style.css",
     "author": "trevorbennett",
-    "version": "0.3.0"
+    "version": "0.4.0",
+    "homePage": "https://github.com/trevorbennett/sillytavern-kiro-acp-plugin",
+    "auto_update": true
 }

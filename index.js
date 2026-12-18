@@ -10,6 +10,8 @@ import { callGenericPopup, POPUP_TYPE } from '../../../popup.js';
  */
 
 const API = '/api/plugins/kiro-acp';
+/** Name of this extension's folder (the install script is in it) */
+const extensionFolder = new URL('.', import.meta.url).pathname.replace(/\/$/, '').split('/').pop();
 const POLL_MS = 1500;
 const KIRO_MODEL = 'kiro-agent';
 
@@ -111,7 +113,7 @@ function settingsHtml() {
             </div>
             <div class="inline-drawer-content">
                 <div id="kab_unavailable" style="display:none">
-                    <small>The <code>kiro-acp</code> server plugin is not available. Set <code>enableServerPlugins: true</code> in config.yaml, install the plugin in <code>plugins/kiro-acp</code>, restart SillyTavern, and use an admin account.</small>
+                    <small>The <code>kiro-acp</code> server plugin is not available. This extension needs it. In a terminal, run <code>install.sh</code> from this extension's folder (<code>${escapeHtml(extensionFolder)}</code> in <code>data/&lt;user&gt;/extensions/</code>, or in <code>public/scripts/extensions/third-party/</code> if installed for all users), set <code>enableServerPlugins: true</code> in config.yaml, then restart SillyTavern. You also need an admin account.</small>
                 </div>
                 <div id="kab_available" style="display:none">
                     <small>Connect with <b>Chat Completion &gt; Custom (OpenAI-compatible)</b>:</small>

@@ -5,7 +5,7 @@ A SillyTavern server plugin that connects SillyTavern to [Kiro CLI](https://kiro
 It has three parts:
 
 1. **This plugin** starts `kiro-cli acp`, keeps one session open, and exposes it as an OpenAI-compatible endpoint on `127.0.0.1`.
-2. **The extension** `public/scripts/extensions/third-party/kiro-acp-bridge` shows the connection details and turns the agent's permission requests into popups.
+2. **The extension** (the root of this repo, installed through SillyTavern's extension manager) shows the connection details and turns the agent's permission requests into popups.
 3. **SillyTavern's Custom (OpenAI-compatible) source** talks to the endpoint like any other chat completion API.
 
 ## Setup

@@ -6,8 +6,8 @@ It has two parts that ship together:
 
 | Part | Where it goes | What it does |
 |---|---|---|
-| **Server plugin** `plugin/kiro-acp` | `plugins/kiro-acp` | Starts `kiro-cli acp`, keeps one session open, and exposes it as an OpenAI-compatible endpoint on `127.0.0.1` |
-| **Extension** `extension/kiro-acp-bridge` | `public/scripts/extensions/third-party/kiro-acp-bridge` | Shows the connection details, answers the agent's permission requests, and shows credits under messages |
+| **Server plugin** `plugin/kiro-acp` | `plugins/kiro-acp` (put there by `install.sh`) | Starts `kiro-cli acp`, keeps one session open, and exposes it as an OpenAI-compatible endpoint on `127.0.0.1` |
+| **Extension** (the repo root: `manifest.json`, `index.js`, `style.css`) | SillyTavern's extension folder (installed by the extension manager) | Shows the connection details, answers the agent's permission requests, and shows credits under messages |
 
 SillyTavern's own Custom (OpenAI-compatible) chat source talks to the plugin, so the send path needs no changes to SillyTavern itself. It is not a pure extension because a browser cannot start `kiro-cli`.
 
@@ -24,15 +24,31 @@ SillyTavern's own Custom (OpenAI-compatible) chat source talks to the plugin, so
 
 Requirements: a SillyTavern install (developed against 1.19.1), Node, [Kiro CLI](https://kiro.dev), and a Kiro login or API key.
 
+The repo is a SillyTavern extension (`manifest.json` is at the root), so SillyTavern's extension manager can install it. The server plugin lives in `plugin/kiro-acp` and needs one extra step, because SillyTavern's extension manager only installs the extension.
+
+**Option 1: through SillyTavern (recommended)**
+
+1. In SillyTavern open Extensions, then **Install extension**, and enter `https://github.com/trevorbennett/sillytavern-kiro-acp-plugin`.
+2. In a terminal, run the install script from the extension's folder. It finds SillyTavern by itself and installs the plugin:
+   ```
+   cd /path/to/SillyTavern/data/<user>/extensions/sillytavern-kiro-acp-plugin
+   ./install.sh
+   ```
+   If you installed the extension for all users, the folder is `public/scripts/extensions/third-party/sillytavern-kiro-acp-plugin` instead.
+
+**Option 2: clone it yourself**
+
 ```
 git clone git@github.com:trevorbennett/sillytavern-kiro-acp-plugin.git
 cd sillytavern-kiro-acp-plugin
 ./install.sh /path/to/SillyTavern
 ```
 
-The script copies the plugin and the extension into that install, and prints what is left to do. It is safe to run again to update. It does not change `config.yaml`, and it keeps the files the plugin creates (`token.txt`, `api-key.txt`, `config.json`, `workspace/`).
+This installs the plugin and copies the extension to `public/scripts/extensions/third-party/kiro-acp-bridge`.
 
-Then:
+Only keep one copy of the extension. Two copies would each show every permission popup, so remove any older `kiro-acp-bridge` folder before using Option 1. The script warns if it finds a second copy.
+
+**Then**
 
 1. Set `enableServerPlugins: true` in SillyTavern's `config.yaml`. This loads every plugin in `plugins/`, so check what is there.
 2. Restart SillyTavern and hard-reload the page.
@@ -40,6 +56,8 @@ Then:
 4. In API Connections choose Chat Completion, then **Custom (OpenAI-compatible)**. Enter the URL, the key and the model `kiro-agent`. Turn streaming on.
 5. Sign in to Kiro with `kiro-cli login`, or paste an API key in the panel.
 6. Send a message.
+
+**Updating:** Update the extension from SillyTavern's Extensions panel (or `git pull` a clone), then run `./install.sh` again so the plugin copy in `plugins/kiro-acp` is updated too. The script only overwrites files from this repo. It keeps `token.txt`, `api-key.txt`, `config.json` and `workspace/`, and never edits `config.yaml`.
 
 Configuration (agent, persona delivery, workspace, port, trust) is in [plugin/kiro-acp/README.md](plugin/kiro-acp/README.md).
 
