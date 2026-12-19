@@ -3,6 +3,7 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import { AcpClient } from './acp-client.js';
+import { copilotEnv } from './copilot-login.js';
 import { personaHash, withPersona, writePersonaAgent } from './persona.js';
 
 /**
@@ -26,7 +27,7 @@ export class KiroSession extends EventEmitter {
         this.sessionId = null;
         /** @type {Promise<void>|null} */
         this.starting = null;
-        /** @type {{ onUpdate: (update: any) => void }|null} */
+        /** @type {{ onUpdate: (update: any) => void, startedAt: number, usageIds: Set<string>, nanoCredits: number, usageReported: boolean, usagePartial: boolean }|null} */
         this.turn = null;
         /** @type {Map<string, { id: string, rpcId: string|number, sessionId: string, toolCall: any, options: any[], meta: any, createdAt: number }>} */
         this.permissions = new Map();
@@ -41,7 +42,7 @@ export class KiroSession extends EventEmitter {
         this.warnings = [];
         /** @type {{ message: string, at: number }|null} */
         this.lastError = null;
-        /** @type {{ id: string, finishedAt: number, credits: number, elapsedMs: number|null, status: string|null, tools: string[] }|null} */
+        /** @type {{ id: string, finishedAt: number, credits: number, elapsedMs: number|null, status: string|null, tools: string[], provider?: string, partial?: boolean }|null} */
         this.lastTurn = null;
         this.#resetConversation();
     }
@@ -66,6 +67,7 @@ export class KiroSession extends EventEmitter {
 
     status() {
         return {
+            backend: this.config.backend ?? 'kiro',
             running: Boolean(this.client?.running),
             sessionId: this.sessionId,
             busy: this.busy,
@@ -79,7 +81,7 @@ export class KiroSession extends EventEmitter {
             },
             persona: { mode: this.config.persona, delivery: this.personaDelivery, agent: this.agentName },
             pendingPermissions: this.permissions.size,
-            apiKey: this.config.apiKey ? 'extension' : (process.env.KIRO_API_KEY ? 'environment' : null),
+            apiKey: this.config.backend === 'copilot' ? null : (this.config.apiKey ? 'extension' : (process.env.KIRO_API_KEY ? 'environment' : null)),
             warnings: this.warnings,
             lastError: this.lastError,
         };
@@ -160,7 +162,7 @@ export class KiroSession extends EventEmitter {
             await this.#startOnce();
         } catch (error) {
             // --workspace-trust needs Kiro CLI 3.9 or later. Older CLIs reject it, so retry once without it.
-            if (!this.trustFlagUnsupported && this.lastStderr.some(line => line.includes('--workspace-trust'))) {
+            if (this.config.backend !== 'copilot' && !this.trustFlagUnsupported && this.lastStderr.some(line => line.includes('--workspace-trust'))) {
                 this.trustFlagUnsupported = true;
                 const warning = `This Kiro CLI does not support --workspace-trust (needs 3.9 or later), so the workspace is trusted. Run \`kiro-cli update\` to restrict it.`;
                 this.warnings.push(warning);
@@ -174,8 +176,9 @@ export class KiroSession extends EventEmitter {
 
     async #startOnce() {
         const { command, engine, workspaceTrust, cwd, extraArgs, debug } = this.config;
-        const args = this.config.launchArgs ?? ['acp', `--agent-engine=${engine}`];
-        if (!this.config.launchArgs) {
+        const isCopilot = this.config.backend === 'copilot';
+        const args = isCopilot ? ['--acp'] : (this.config.launchArgs ?? ['acp', `--agent-engine=${engine}`]);
+        if (!isCopilot && !this.config.launchArgs) {
             if (engine === 'v3' && workspaceTrust && !this.trustFlagUnsupported) {
                 args.push(`--workspace-trust=${workspaceTrust}`);
             }
@@ -184,10 +187,10 @@ export class KiroSession extends EventEmitter {
         this.lastStderr = [];
 
         const client = new AcpClient({
-            command,
+            command: isCopilot ? this.config.copilotCommand : command,
             args,
             cwd,
-            env: this.config.apiKey ? { KIRO_API_KEY: this.config.apiKey } : {},
+            env: isCopilot ? copilotEnv(this.config.copilotHome) : (this.config.apiKey ? { KIRO_API_KEY: this.config.apiKey } : {}),
             onStderr: line => {
                 this.lastStderr.push(line);
                 if (debug || /warn|error|fail/i.test(line)) {
@@ -201,6 +204,9 @@ export class KiroSession extends EventEmitter {
             if (method === 'session/update' && params?.sessionId === this.sessionId) {
                 this.#recordMetering(params.update);
                 this.turn?.onUpdate(params.update);
+            }
+            if (isCopilot && method === 'github.com/copilot/sessionEvent' && params?.sessionId === this.sessionId && params.type === 'assistant.usage') {
+                this.#recordCopilotUsage(params.data);
             }
         });
         client.on('request', (id, method, params) => this.#handleAgentRequest(id, method, params));
@@ -224,7 +230,7 @@ export class KiroSession extends EventEmitter {
             const init = await client.request('initialize', {
                 protocolVersion: 1,
                 // No fs or terminal capabilities: the agent runs its own tools on this machine
-                clientCapabilities: {},
+                clientCapabilities: isCopilot ? { _meta: { 'github.com/copilot': { interactive: true, events: ['assistant.usage'] } } } : {},
                 clientInfo: { name: 'sillytavern-kiro-acp', version: '0.1.0' },
             });
             this.agentInfo = init?.agentInfo ?? null;
@@ -232,7 +238,7 @@ export class KiroSession extends EventEmitter {
             /** @type {any} */
             const sessionParams = { cwd, mcpServers: [] };
             const modeId = this.agentName ?? this.config.mode;
-            if (engine === 'v3' && (modeId || this.config.model)) {
+            if (!isCopilot && engine === 'v3' && (modeId || this.config.model)) {
                 sessionParams._meta = { kiro: { modeId: modeId ?? undefined, modelId: this.config.model ?? undefined } };
             }
             this.agentVerified = false;
@@ -278,6 +284,35 @@ export class KiroSession extends EventEmitter {
         this.log(`turn used ${this.lastTurn.credits.toFixed(4)} credits`);
     }
 
+    #recordCopilotUsage(data) {
+        const turn = this.turn;
+        if (!turn || !data || typeof data !== 'object') return;
+        const usageId = data.accounting?.usageId;
+        if (typeof usageId === 'string') {
+            if (turn.usageIds.has(usageId)) return;
+            turn.usageIds.add(usageId);
+        }
+        const nanoCredits = data.copilotUsage?.totalNanoAiu;
+        if (typeof nanoCredits === 'number' && Number.isFinite(nanoCredits) && nanoCredits >= 0) {
+            turn.nanoCredits += nanoCredits;
+            turn.usageReported = true;
+        } else {
+            turn.usagePartial = true;
+        }
+        if (data.aiCreditsStatus !== 'complete') turn.usagePartial = true;
+        if (!turn.usageReported) return;
+        this.lastTurn = {
+            id: this.lastTurn?.provider === 'copilot' ? this.lastTurn.id : randomUUID(),
+            finishedAt: Date.now(),
+            provider: 'copilot',
+            credits: turn.nanoCredits / 1e9,
+            partial: turn.usagePartial,
+            elapsedMs: Date.now() - turn.startedAt,
+            status: null,
+            tools: [],
+        };
+    }
+
     #handleAgentRequest(id, method, params) {
         if (method === 'session/request_permission' && params?.sessionId === this.sessionId) {
             const permission = {
@@ -316,7 +351,7 @@ export class KiroSession extends EventEmitter {
         }
 
         const isUpdate = this.personaHash !== null;
-        if (!isUpdate && this.config.persona === 'agent' && this.turnCount === 0) {
+        if (!isUpdate && this.config.persona === 'agent' && this.turnCount === 0 && this.config.backend !== 'copilot') {
             try {
                 const agentsDirectory = this.config.agentsDir ?? path.join(this.config.cwd, '.kiro', 'agents');
                 const name = writePersonaAgent(agentsDirectory, persona, hash);
@@ -382,7 +417,7 @@ export class KiroSession extends EventEmitter {
             throw Object.assign(new Error('The agent is busy with another turn'), { code: 'BUSY' });
         }
         // Claim the turn before awaiting, so concurrent requests cannot both pass the check
-        this.turn = { onUpdate };
+        this.turn = { onUpdate, startedAt: Date.now(), usageIds: new Set(), nanoCredits: 0, usageReported: false, usagePartial: false };
         this.lastTurn = null; // a turn without metering must not inherit the previous turn's credits
         const onAbort = () => {
             if (this.sessionId) {
@@ -414,6 +449,10 @@ export class KiroSession extends EventEmitter {
                 } else {
                     throw error;
                 }
+            }
+            if (this.lastTurn?.provider === 'copilot') {
+                this.lastTurn.finishedAt = Date.now();
+                this.lastTurn.elapsedMs = Date.now() - this.turn.startedAt;
             }
             return { stopReason: result?.stopReason ?? null };
         } catch (error) {

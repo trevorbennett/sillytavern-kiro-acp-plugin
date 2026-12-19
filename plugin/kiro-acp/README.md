@@ -17,6 +17,10 @@ It has three parts:
 
 To use a particular Kiro agent, set `mode` in `config.json` (see below). The mode IDs are your agent names. The extension panel lists the one in use.
 
+The panel can also switch to Copilot CLI. Install `copilot` on the server, select Copilot, and use the panel's device sign-in. Switching backends ends the current session. Copilot uses the existing `kiro-agent` bridge model name; Kiro-only agent definitions, modes and Kiro credit reporting do not apply. If `persona` is `agent`, Copilot receives the persona as a text prefix instead.
+
+Copilot runs with a separate `COPILOT_HOME` at `plugins/kiro-acp/copilot-home`. Its login may be stored in the OS credential store or, if unavailable, in plaintext there; keep it private. Inherited GitHub-token environment variables are removed for the Copilot process so they cannot override device login.
+
 ## What gets sent
 
 Kiro holds the conversation history in its own session, so each turn sends **only your newest message**. SillyTavern's chat history is not resent.
@@ -43,7 +47,7 @@ The reply is the agent's message text. Its thoughts and tool activity (`[tool] R
 
 Kiro reports the credits a turn used when the turn completes. The plugin keeps the latest turn (`GET /api/plugins/kiro-acp/turns/last`), and the extension attaches it to the message when the reply arrives. It then shows `0.100 cr` under the message. Hovering shows the exact value, the time Kiro took and the tools it used. The value is saved with the chat in the message's `extra.kiro_credits`, per swipe.
 
-Only messages generated through the `kiro-agent` model get credits, and only when Kiro sent metering for that turn. Messages from before this feature have none.
+Copilot's reported AI credits are displayed separately as `AIC` and saved in `extra.copilot_credits`. The bridge sums the Copilot usage events received for the turn; a `≥` prefix marks a partial reported total. Copilot AI credits and Kiro credits are different units. Only messages generated through the `kiro-agent` bridge model get a display, and only if the agent reports usage. Older messages have none.
 
 ## Permissions
 
@@ -55,6 +59,9 @@ Put it next to `index.js`. Anything left out uses the default.
 
 | Option | Default | Meaning |
 |---|---|---|
+| `backend` | `kiro` | Selected backend (`kiro` or `copilot`); saved when changed in the panel |
+| `copilotCommand` | `copilot` | Copilot CLI executable |
+| `copilotHome` | `plugins/kiro-acp/copilot-home` | Copilot configuration directory |
 | `command` | `kiro-cli` | Executable |
 | `engine` | `v3` | Agent engine passed as `--agent-engine` |
 | `workspaceTrust` | `untrusted` | V3, Kiro CLI 3.9 or later. Whether Kiro loads the workspace's agents, hooks and MCP servers |
@@ -90,11 +97,14 @@ The plugin lets whoever uses SillyTavern run an agent that can read files and ru
 - The endpoint only listens on 127.0.0.1 and requires the bearer token.
 - Keep `cwd` narrow. Leave `workspaceTrust` on `untrusted` where your CLI supports it.
 - Do not run this on a SillyTavern instance that other people can reach unless you accept that.
+- Copilot runs with its own tool and workspace permissions; Kiro's `workspaceTrust` setting does not restrict it. Review every permission request and trust the configured workspace carefully.
 
 ## Tests
 
 ```
 node test/smoke.mjs                       # against a fake agent, no Kiro needed
+node test/copilot.mjs                     # fake device login and Copilot ACP
+node test/credits-ui.mjs                  # per-message credit display
 node test/real-handshake.mjs --engine v3  # real kiro-cli: initialize and session/new
 node test/real-endpoint.mjs               # real kiro-cli: one streamed turn through the endpoint (uses a little credit)
 ```

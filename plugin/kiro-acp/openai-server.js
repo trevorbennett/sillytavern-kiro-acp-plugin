@@ -147,7 +147,7 @@ export function startOpenAiServer(config, session, log) {
             return sendError(response, 400, 'No user message found', 'invalid_request');
         }
         if (session.busy) {
-            return sendError(response, 429, 'The Kiro agent is busy with another turn', 'busy');
+            return sendError(response, 429, 'The agent is busy with another turn', 'busy');
         }
 
         const stream = Boolean(body.stream);
@@ -200,7 +200,7 @@ export function startOpenAiServer(config, session, log) {
 
             // An empty reply looks like a failure in SillyTavern, so say what happened instead
             if (!content) {
-                content = '(Kiro finished without a text reply. Tool activity, if any, is in the thoughts.)';
+                content = `(${config.backend === 'copilot' ? 'Copilot' : 'Kiro'} finished without a text reply. Tool activity, if any, is in the thoughts.)`;
                 if (stream) {
                     response.write(chunk({ content }));
                 }
@@ -227,7 +227,7 @@ export function startOpenAiServer(config, session, log) {
                 sendError(response, status, error.message, error.code ?? 'agent_error');
             } else {
                 // Streaming has already started with HTTP 200. Put the reason in the chat so it is visible.
-                response.write(chunk({ content: `[Kiro ACP error] ${error.message}` }));
+                response.write(chunk({ content: `[ACP error] ${error.message}` }));
                 response.write(chunk({}, 'stop'));
                 response.write('data: [DONE]\n\n');
                 response.end();

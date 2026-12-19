@@ -1,5 +1,6 @@
 import { requireAdminMiddleware } from '../../src/users.js';
-import { loadConfig, saveApiKey } from './config.js';
+import { loadConfig, saveApiKey, saveBackend } from './config.js';
+import { CopilotLogin } from './copilot-login.js';
 import { startOpenAiServer } from './openai-server.js';
 import { KiroSession } from './session.js';
 
@@ -15,6 +16,7 @@ const log = (message) => console.log(`[kiro-acp] ${message}`);
 let server = null;
 /** @type {KiroSession|null} */
 let session = null;
+let login = null;
 
 /**
  * @param {import('express').Router} router Router mounted at /api/plugins/kiro-acp
@@ -22,6 +24,7 @@ let session = null;
 export async function init(router) {
     const config = loadConfig();
     session = new KiroSession(config, log);
+    login = new CopilotLogin(config.copilotCommand, config.copilotHome);
 
     try {
         server = await startOpenAiServer(config, session, log);
@@ -34,6 +37,41 @@ export async function init(router) {
     router.use(requireAdminMiddleware);
 
     router.get('/status', (_request, response) => response.send(session.status()));
+
+    router.post('/backend', (request, response) => {
+        const backend = request.body?.backend;
+        if (!['kiro', 'copilot'].includes(backend)) return response.status(400).send({ error: 'Unknown backend' });
+        if (session.busy || session.starting) return response.status(409).send({ error: 'The agent is busy' });
+        if (backend !== config.backend) {
+            try {
+                saveBackend(backend);
+            } catch {
+                return response.status(500).send({ error: 'Could not save backend selection' });
+            }
+            login.cancel();
+            session.shutdown();
+            session.lastTurn = null;
+            config.backend = backend;
+        }
+        return response.send(session.status());
+    });
+
+    router.post('/copilot/login', (_request, response) => {
+        if (config.backend !== 'copilot') return response.status(400).send({ error: 'Select Copilot first' });
+        if (session.busy || session.starting) return response.status(409).send({ error: 'The agent is busy' });
+        if (login.status().state === 'pending') return response.status(409).send({ error: 'Sign-in already in progress' });
+        try {
+            session.shutdown();
+            return response.send(login.start());
+        } catch (error) {
+            return response.status(409).send({ error: error.message });
+        }
+    });
+    router.get('/copilot/login', (_request, response) => response.send(login.status()));
+    router.delete('/copilot/login', (_request, response) => {
+        login.cancel();
+        return response.sendStatus(204);
+    });
 
     // What to enter in SillyTavern's Custom (OpenAI-compatible) connection
     router.get('/connection', (_request, response) => response.send({
@@ -98,6 +136,7 @@ export async function init(router) {
 }
 
 export async function exit() {
+    login?.cancel();
     session?.shutdown();
     await new Promise(resolve => (server ? server.close(() => resolve(undefined)) : resolve(undefined)));
 }

@@ -1,0 +1,10 @@
+#!/usr/bin/env node
+if (process.argv[2] === '--acp') {
+    await import('./fake-agent.mjs');
+} else if (process.argv[2] === 'login' && process.argv[3] === '--device-code') {
+    if (process.env.COPILOT_GITHUB_TOKEN || process.env.GH_TOKEN || process.env.GITHUB_TOKEN) process.exit(2);
+    process.stdout.write('To authenticate, visit https://github.com/login/device and enter code ABCD-1234\n');
+    setTimeout(() => process.exit(0), 300);
+} else {
+    process.exit(2);
+}

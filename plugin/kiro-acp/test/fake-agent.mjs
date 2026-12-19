@@ -27,6 +27,16 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
         case 'session/prompt': {
             const text = (message.params.prompt ?? message.params.content ?? [])[0]?.text ?? '';
             const update = (u) => send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'sess_fake', update: u } });
+            if (text.includes('COPILOT_USAGE')) {
+                const usage = (id, nano, status = 'complete', sessionId = 'sess_fake') => send({
+                    jsonrpc: '2.0', method: 'github.com/copilot/sessionEvent',
+                    params: { sessionId, type: 'assistant.usage', data: { accounting: { usageId: id }, copilotUsage: { totalNanoAiu: nano }, aiCreditsStatus: status } },
+                });
+                usage('first', 100000000);
+                usage('first', 100000000);
+                usage('other-session', 1000000000, 'complete', 'different');
+                usage('second', 200000000, 'partial');
+            }
             update({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'thinking...' } });
             update({ sessionUpdate: 'tool_call', toolCallId: 't1', title: 'Run tests', status: 'pending' });
             if (text.includes('NOPERM')) {

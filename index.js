@@ -1,4 +1,4 @@
-import { eventSource, event_types, getRequestHeaders } from '../../../../script.js';
+import { eventSource, event_types, getRequestHeaders, saveChatDebounced } from '../../../../script.js';
 import { getContext } from '../../../extensions.js';
 import { callGenericPopup, POPUP_TYPE } from '../../../popup.js';
 
@@ -21,6 +21,10 @@ const attachedTurns = new Set();
 /** IDs of permission requests already shown, so a slow answer does not open the same popup twice */
 const shown = new Set();
 let pluginAvailable = true;
+let currentBackend = null;
+let loginTimer;
+let loginRequest = 0;
+let loginActionPending = false;
 
 async function api(path, options = {}) {
     const response = await fetch(`${API}${path}`, { headers: getRequestHeaders(), ...options });
@@ -50,7 +54,7 @@ function permissionHtml(permission) {
 
     const input = toolCall.rawInput === undefined ? '' : JSON.stringify(toolCall.rawInput, null, 2);
     return `<div class="kab_permission">
-        <h3>Kiro wants to run a tool</h3>
+        <h3>The agent wants to run a tool</h3>
         <dl>${rows.map(([label, value]) => `<dt>${label}</dt><dd>${escapeHtml(value)}</dd>`).join('')}</dl>
         ${input ? `<pre>${escapeHtml(input.length > 2000 ? input.slice(0, 2000) + '\n…' : input)}</pre>` : ''}
         <small>The text above comes from the agent and is shown as-is.</small>
@@ -75,7 +79,7 @@ async function handlePermission(permission) {
     } catch (error) {
         // 404: the turn ended or was cancelled in the meantime
         if (error.status !== 404) {
-            toastr.error('Could not send the permission answer to Kiro.', 'Kiro ACP Bridge');
+            toastr.error('Could not send the permission answer to the agent.', 'Kiro ACP Bridge');
         }
     }
 }
@@ -122,6 +126,28 @@ function settingsHtml() {
                         <div id="kab_copy_key" class="menu_button fa-solid fa-copy" title="Copy key"></div></div>
                     <div class="kab_row"><label for="kab_model">Model</label><input id="kab_model" class="text_pole" readonly></div>
                     <hr>
+                    <div class="kab_row">
+                        <label for="kab_backend">Backend</label>
+                        <select id="kab_backend" class="text_pole">
+                            <option value="kiro">Kiro</option>
+                            <option value="copilot">Copilot</option>
+                        </select>
+                    </div>
+                    <div id="kab_copilot" style="display:none">
+                        <small id="kab_login_status" aria-live="polite"></small>
+                        <div id="kab_login_device" style="display:none">
+                            <div>URL: <span id="kab_login_url"></span></div>
+                            <div>Device code: <strong id="kab_login_code"></strong></div>
+                            <a href="https://github.com/login/device" target="_blank" rel="noopener noreferrer">Open GitHub device login</a>
+                        </div>
+                        <div class="kab_row">
+                            <button id="kab_login_start" type="button" class="menu_button">Start Copilot login</button>
+                            <button id="kab_login_cancel" type="button" class="menu_button">Cancel login</button>
+                            <button id="kab_login_refresh" type="button" class="menu_button">Refresh login</button>
+                        </div>
+                        <hr>
+                    </div>
+                    <div id="kab_kiro">
                     <small>Kiro API key (optional). Used as <code>KIRO_API_KEY</code> for the agent. Without it, the agent uses the environment SillyTavern was started from, or <code>kiro-cli login</code>.</small>
                     <div class="kab_row">
                         <input id="kab_api_key" class="text_pole" type="password" autocomplete="off" placeholder="Paste a key to save it">
@@ -130,6 +156,7 @@ function settingsHtml() {
                     </div>
                     <small>The key is saved on the server in <code>plugins/kiro-acp/api-key.txt</code> (readable by your user only) and is never sent back to the browser.</small>
                     <hr>
+                    </div>
                     <div id="kab_status"><small></small></div>
                     <div class="kab_row">
                         <div id="kab_refresh" class="menu_button">Refresh status</div>
@@ -141,20 +168,99 @@ function settingsHtml() {
     </div>`;
 }
 
+function stopLoginPolling() {
+    clearTimeout(loginTimer);
+    loginRequest++;
+}
+
+function renderLogin(login) {
+    const pending = login.state === 'pending';
+    const messages = {
+        idle: 'Copilot login has not started.',
+        pending: 'Waiting for GitHub device login.',
+        success: 'Copilot login succeeded.',
+        error: `Copilot login failed: ${login.error || 'Unknown error'}`,
+    };
+    document.getElementById('kab_login_status').textContent = messages[login.state] ?? 'Unknown Copilot login state.';
+    document.getElementById('kab_login_device').style.display = pending ? '' : 'none';
+    document.getElementById('kab_login_url').textContent = pending ? (login.url ?? '') : '';
+    document.getElementById('kab_login_code').textContent = pending ? (login.code ?? '') : '';
+    document.getElementById('kab_login_start').disabled = loginActionPending || pending;
+    document.getElementById('kab_login_cancel').disabled = loginActionPending || !pending;
+    document.getElementById('kab_login_refresh').disabled = loginActionPending;
+}
+
+async function refreshLogin() {
+    stopLoginPolling();
+    const request = loginRequest;
+    try {
+        const login = await api('/copilot/login');
+        if (request !== loginRequest || currentBackend !== 'copilot') return;
+        renderLogin(login);
+        if (login.state === 'pending') {
+            loginTimer = setTimeout(refreshLogin, POLL_MS);
+        }
+    } catch {
+        if (request !== loginRequest || currentBackend !== 'copilot') return;
+        renderLogin({ state: 'error', error: 'Could not read login status. Use Refresh login to retry.' });
+    }
+}
+
+async function changeLogin(method) {
+    stopLoginPolling();
+    const request = loginRequest;
+    loginActionPending = true;
+    document.getElementById('kab_login_start').disabled = true;
+    document.getElementById('kab_login_cancel').disabled = true;
+    document.getElementById('kab_login_refresh').disabled = true;
+    try {
+        await api('/copilot/login', { method });
+        console.info(`Kiro ACP Bridge: Copilot login ${method === 'POST' ? 'started' : 'cancelled'}.`);
+        loginActionPending = false;
+        if (currentBackend === 'copilot') await refreshLogin();
+    } catch (error) {
+        loginActionPending = false;
+        if (currentBackend !== 'copilot') return;
+        if (request !== loginRequest) {
+            await refreshLogin();
+            return;
+        }
+        renderLogin({
+            state: 'error',
+            error: error.status === 409 ? 'The bridge is busy. Try again after the current turn.' : `Could not ${method === 'POST' ? 'start' : 'cancel'} login. Use Refresh login to check its status.`,
+        });
+    }
+}
+
 async function refreshStatus() {
     const statusElement = document.querySelector('#kab_status small');
     try {
         const status = await api('/status');
+        const backend = status.backend === 'copilot' ? 'copilot' : 'kiro';
+        document.getElementById('kab_backend').value = backend;
+        document.getElementById('kab_kiro').style.display = backend === 'kiro' ? '' : 'none';
+        document.getElementById('kab_copilot').style.display = backend === 'copilot' ? '' : 'none';
+        if (backend !== currentBackend) {
+            currentBackend = backend;
+            stopLoginPolling();
+            renderLogin({ state: 'idle' });
+            if (backend === 'copilot') {
+                document.getElementById('kab_login_status').textContent = 'Checking Copilot login status…';
+                document.getElementById('kab_login_start').disabled = true;
+                document.getElementById('kab_login_cancel').disabled = true;
+                refreshLogin();
+            }
+        }
         const lines = [
             status.running ? `Running, session <code>${escapeHtml(status.sessionId)}</code>` : 'Not started yet. It starts on the first message.',
             status.modes?.current ? `Agent: <b>${escapeHtml(status.modes.current)}</b>` : '',
-            `API key: ${{ extension: 'saved in this extension', environment: 'from the environment SillyTavern was started in' }[status.apiKey] ?? 'none set (uses <code>kiro-cli login</code> if signed in)'}`,
-            `Engine ${escapeHtml(status.engine)}, workspace trust: ${escapeHtml(status.workspaceTrust ?? 'default')}`,
+            backend === 'kiro' ? `API key: ${{ extension: 'saved in this extension', environment: 'from the environment SillyTavern was started in' }[status.apiKey] ?? 'none set (uses <code>kiro-cli login</code> if signed in)'}` : '',
+            backend === 'kiro' ? `Engine ${escapeHtml(status.engine)}, workspace trust: ${escapeHtml(status.workspaceTrust ?? 'default')}` : 'Copilot uses its own workspace and tool permissions; Kiro workspace trust does not apply.',
             `Workspace: <code>${escapeHtml(status.cwd)}</code>`,
             `Persona: ${escapeHtml(({
                 off: 'off, the character card is not sent',
                 prefix: 'sent as text with the first message',
-                agent: 'written as a Kiro agent',
+                agent: backend === 'copilot' ? 'sent as text to Copilot' : 'written as a Kiro agent',
             })[status.persona?.mode] ?? status.persona?.mode)}${status.persona?.delivery ? ` (this session: ${escapeHtml(status.persona.delivery)}${status.persona.agent ? ` <code>${escapeHtml(status.persona.agent)}</code>` : ''})` : ''}`,
             status.busy ? 'Working on a turn' : '',
             ...(status.warnings ?? []).map(warning => `<b>Warning:</b> ${escapeHtml(warning)}`),
@@ -182,6 +288,24 @@ async function initSettings() {
     }
 
     document.getElementById('kab_refresh').addEventListener('click', refreshStatus);
+    document.getElementById('kab_backend').addEventListener('change', async event => {
+        const select = event.currentTarget;
+        const previous = currentBackend;
+        select.disabled = true;
+        try {
+            await api('/backend', { method: 'POST', body: JSON.stringify({ backend: select.value }) });
+            console.info(`Kiro ACP Bridge: backend changed to ${select.value}.`);
+        } catch (error) {
+            select.value = previous;
+            toastr.error(error.status === 409 ? 'Cannot change backend while a turn is running.' : 'Could not change backend.', 'Kiro ACP Bridge');
+        } finally {
+            await refreshStatus();
+            select.disabled = false;
+        }
+    });
+    document.getElementById('kab_login_start').addEventListener('click', () => changeLogin('POST'));
+    document.getElementById('kab_login_cancel').addEventListener('click', () => changeLogin('DELETE'));
+    document.getElementById('kab_login_refresh').addEventListener('click', refreshLogin);
     document.getElementById('kab_copy_key').addEventListener('click', async () => {
         await navigator.clipboard.writeText(/** @type {HTMLInputElement} */ (document.getElementById('kab_key')).value);
         toastr.success('Key copied', 'Kiro ACP Bridge');
@@ -219,9 +343,9 @@ async function initSettings() {
     document.getElementById('kab_new_session').addEventListener('click', async () => {
         try {
             await api('/session/new', { method: 'POST', body: '{}' });
-            toastr.success('Started a new Kiro session', 'Kiro ACP Bridge');
+            toastr.success('Started a new agent session', 'Kiro ACP Bridge');
         } catch (error) {
-            toastr.error(error.status === 409 ? 'Kiro is working on a turn' : 'Could not start a new session', 'Kiro ACP Bridge');
+            toastr.error(error.status === 409 ? 'The agent is working on a turn' : 'Could not start a new session', 'Kiro ACP Bridge');
         }
         refreshStatus();
     });
@@ -229,7 +353,7 @@ async function initSettings() {
 }
 
 /**
- * Attaches the credits the latest Kiro turn used to the message it produced.
+ * Attaches the credits the latest agent turn used to the message it produced.
  * @param {number} messageId Message ID
  */
 async function onMessageReceived(messageId) {
@@ -252,14 +376,20 @@ async function onMessageReceived(messageId) {
     }
     attachedTurns.add(turn.id);
 
-    const credits = { credits: turn.credits, elapsedMs: turn.elapsedMs, tools: turn.tools };
+    if (getContext().chat[messageId] !== message) return;
+    const key = turn.provider === 'copilot' ? 'copilot_credits' : 'kiro_credits';
+    const credits = { credits: turn.credits, elapsedMs: turn.elapsedMs, tools: turn.tools, ...(turn.provider === 'copilot' ? { partial: turn.partial } : {}) };
     message.extra = message.extra ?? {};
-    message.extra.kiro_credits = credits;
+    delete message.extra[key === 'kiro_credits' ? 'copilot_credits' : 'kiro_credits'];
+    message.extra[key] = credits;
     const swipeInfo = message.swipe_info?.[message.swipe_id];
     if (swipeInfo) {
         swipeInfo.extra = swipeInfo.extra ?? {};
-        swipeInfo.extra.kiro_credits = credits;
+        delete swipeInfo.extra[key === 'kiro_credits' ? 'copilot_credits' : 'kiro_credits'];
+        swipeInfo.extra[key] = credits;
     }
+    renderOneCredits(messageId);
+    saveChatDebounced();
 }
 
 function formatCredits(value) {
@@ -272,7 +402,9 @@ function formatCredits(value) {
  */
 function renderCredits(element) {
     const messageId = Number(element.getAttribute('mesid'));
-    const credits = getContext().chat[messageId]?.extra?.kiro_credits;
+    const extra = getContext().chat[messageId]?.extra;
+    const isCopilot = Boolean(extra?.copilot_credits);
+    const credits = isCopilot ? extra.copilot_credits : extra?.kiro_credits;
     let display = element.querySelector('.kab_credits');
 
     if (!credits || typeof credits.credits !== 'number') {
@@ -290,8 +422,9 @@ function renderCredits(element) {
         anchor.after(display);
     }
 
-    display.textContent = `${formatCredits(credits.credits)} cr`;
-    const lines = [`Kiro credits: ${credits.credits}`];
+    const formatted = isCopilot && credits.credits > 0 && credits.credits < 0.001 ? credits.credits.toPrecision(2) : formatCredits(credits.credits);
+    display.textContent = `${credits.partial ? '≥' : ''}${formatted} ${isCopilot ? 'AIC' : 'cr'}`;
+    const lines = [isCopilot ? `Copilot AI credits${credits.partial ? ' (partial)' : ''}: ${credits.credits}` : `Kiro credits: ${credits.credits}`];
     if (typeof credits.elapsedMs === 'number') {
         lines.push(`Time: ${(credits.elapsedMs / 1000).toFixed(1)} s`);
     }

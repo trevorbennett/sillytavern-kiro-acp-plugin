@@ -23,6 +23,9 @@ const pluginDirectory = path.dirname(url.fileURLToPath(import.meta.url));
  * @property {boolean} debug Log all of the agent's stderr
  * @property {string} token Bearer token the local server requires
  * @property {string|null} apiKey Kiro API key passed to the agent as KIRO_API_KEY. Null leaves the process environment and `kiro-cli login` in charge.
+ * @property {'kiro'|'copilot'} backend Selected agent backend
+ * @property {string} copilotCommand Copilot CLI executable
+ * @property {string} copilotHome Isolated Copilot configuration directory
  */
 
 /** @type {Omit<PluginConfig, 'token'>} */
@@ -41,6 +44,9 @@ const defaults = {
     launchArgs: null,
     promptField: 'prompt',
     debug: false,
+    backend: 'kiro',
+    copilotCommand: 'copilot',
+    copilotHome: path.join(pluginDirectory, 'copilot-home'),
 };
 
 /**
@@ -62,6 +68,19 @@ export function loadConfig() {
     config.apiKey = loadApiKey();
 
     return config;
+}
+
+export function saveBackend(backend) {
+    const configPath = path.join(pluginDirectory, 'config.json');
+    const config = fs.existsSync(configPath) ? JSON.parse(fs.readFileSync(configPath, 'utf8')) : {};
+    config.backend = backend;
+    const tempPath = `${configPath}.${process.pid}.tmp`;
+    try {
+        fs.writeFileSync(tempPath, JSON.stringify(config, null, 4) + '\n', { mode: 0o600 });
+        fs.renameSync(tempPath, configPath);
+    } finally {
+        if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath);
+    }
 }
 
 const apiKeyPath = path.join(pluginDirectory, 'api-key.txt');

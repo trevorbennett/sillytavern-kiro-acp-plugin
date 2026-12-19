@@ -14,9 +14,10 @@ SillyTavern's own Custom (OpenAI-compatible) chat source talks to the plugin, so
 ## Features
 
 - **Kiro as a chat backend.** Messages go to a persistent Kiro session. Replies stream back, with the agent's thoughts and tool activity shown as reasoning text.
+- **Copilot CLI backend.** Choose Copilot in the bridge panel and sign in using GitHub's device-code flow. The same local connection and permission popups work with either agent.
 - **Permission popups.** When the agent needs approval for a tool, a popup shows exactly the options the agent offered. Nothing is approved automatically.
 - **Character cards and personas.** SillyTavern's persona text (main prompt, character card, persona description, scenario) is delivered to Kiro, either as text in the first message or as a generated Kiro agent definition, so a character can shape how the agent talks and builds.
-- **Credits per message.** The credits Kiro reports for each turn show under the message and are saved with the chat.
+- **Credits per message.** Kiro credits or Copilot AI credits reported for a turn show under the message and are saved with the chat.
 - **API key from the UI.** Save a Kiro API key in the extension panel instead of exporting `KIRO_API_KEY`. It is stored on the server and never sent back to the browser.
 - **Agent selection.** Start the session with any of your Kiro agents (modes).
 
@@ -57,6 +58,10 @@ Only keep one copy of the extension. Two copies would each show every permission
 5. Sign in to Kiro with `kiro-cli login`, or paste an API key in the panel.
 6. Send a message.
 
+To use Copilot instead, install Copilot CLI on the server, choose **Copilot** in the bridge panel, and use **Sign in with GitHub**. Open the displayed GitHub device page and enter the displayed code. Switching backends starts a fresh agent session; only the latest user message is sent. The existing `kiro-agent` model name remains the bridge's connection name.
+
+Copilot's `persona: "agent"` falls back to sending persona text. Copilot login uses a separate configuration directory under `plugins/kiro-acp/copilot-home`; the CLI may use the OS credential store, or fall back to plaintext under that directory. Treat both as sensitive. The bridge clears inherited GitHub-token environment variables for Copilot so a stale token cannot override the device login.
+
 **Updating:** Update the extension from SillyTavern's Extensions panel (or `git pull` a clone), then run `./install.sh` again so the plugin copy in `plugins/kiro-acp` is updated too. The script only overwrites files from this repo. It keeps `token.txt`, `api-key.txt`, `config.json` and `workspace/`, and never edits `config.yaml`.
 
 Configuration (agent, persona delivery, workspace, port, trust) is in [plugin/kiro-acp/README.md](plugin/kiro-acp/README.md).
@@ -77,6 +82,8 @@ The plugin lets whoever uses SillyTavern run an agent that can read files and ru
 
 ```
 node plugin/kiro-acp/test/smoke.mjs                       # against a fake agent, no Kiro account needed
+node plugin/kiro-acp/test/copilot.mjs                     # fake Copilot device login and ACP
+node plugin/kiro-acp/test/credits-ui.mjs                  # per-message credit display
 node plugin/kiro-acp/test/real-handshake.mjs --engine v3  # real kiro-cli: initialize and session/new
 node plugin/kiro-acp/test/real-endpoint.mjs               # real kiro-cli: one streamed turn (uses a little credit)
 ```
